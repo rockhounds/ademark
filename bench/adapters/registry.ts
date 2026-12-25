@@ -1,8 +1,8 @@
-// The adapter registry: one module per ADE in ADES.md 3.0-3.17 (18 adapter IDs), and Aoki.
+// The adapter registry: one module per ADE in ADES.md 3.0-3.17 (18 adapter IDs), and three versions of Aoki.
 import type { Adapter } from "../core/contracts.ts";
 import { bareCli } from "./bare-cli.ts";
 import { t3code } from "./t3code.ts";
-import { aoki } from "./aoki.ts";
+import { aoki, aokiMain, aokiWords } from "./aoki.ts";
 import { bb } from "./bb.ts";
 import { paseo } from "./paseo.ts";
 import { synara } from "./synara.ts";
@@ -24,6 +24,8 @@ export const adapters: Record<string, Adapter> = {
   "bare-cli": bareCli,
   t3code,
   aoki,
+  "aoki-main": aokiMain,
+  "aoki-words": aokiWords,
   bb,
   paseo,
   synara,

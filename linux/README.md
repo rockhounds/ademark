@@ -5,8 +5,9 @@ and grading are the ones the Mac uses. This folder supplies what the harness exp
 
 **Never run this on a computer you use.** Between tests the harness moves app data aside and ends processes.
 
-Checked on 2026-12-25 with Aoki 0.4.4, T3 Code 0.1.17 and Synara 2.7.0 on Ubuntu 24.04: every Track A test ran in smoke
-mode. Tracks B and C and the Bare CLI have not run on Linux yet.
+Checked on 2026-12-25 with Aoki 0.4.4, Aoki with words (`2bd46a8bf30`), Aoki without words (`e3992eafadc`), T3 Code
+0.1.17 and Synara 2.7.0 on Ubuntu 24.04: every Track A test ran in smoke mode. Tracks B and C and the Bare CLI have not
+run on Linux yet.
 
 ## What is here
 
@@ -32,7 +33,12 @@ mode. Tracks B and C and the Bare CLI have not run on Linux yet.
 
 Track A needs no Claude login. The replay server answers in place of the model, so
 `launchctl setenv CLAUDE_CODE_OAUTH_TOKEN placeholder` is enough. `ADEMARK_AGENT=off` turns off the screen agent, which
-would need a real login. None of these three apps depends on it.
+would need a real login. None of these apps depends on it.
+
+`aoki-words` is a build of Aoki that draws chat text with the words engine. The adapter also turns on the words message
+box (`composerMorphEnabled`), which is off in a new install. Install it as `Aoki Words (Beta)`.
+`aoki-main` is the commit that build starts from, without words. Install it as `Aoki Main (Beta)`. All three versions
+keep their data in `~/.aoki`, so save one seed for each, with `userdata` and `bin`.
 
 ## What differs from the Mac
 
