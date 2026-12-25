@@ -1,0 +1,236 @@
+#!/usr/bin/python3 -I
+"""The macOS commands the harness calls, for a Linux box laid out by linux/setup.sh. One file, run under many names
+(symlinks in this folder). Only what bench/ really asks for is here; anything else exits 1 with a message, never a guess.
+Only the harness has this folder on its PATH. The apps under test never see it."""
+import glob, json, os, plistlib, re, shutil, subprocess, sys, time
+
+HOME = os.path.expanduser("~")
+ENV_FILE = os.environ.get("ADEMARK_LAUNCH_ENV", f"{HOME}/.ademark-launch-env.json")
+NATIVE = os.environ.get("ADEMARK_NATIVE", "ademark-native")
+TICK = os.sysconf("SC_CLK_TCK")
+me, args = os.path.basename(sys.argv[0]), sys.argv[1:]
+
+
+def die(text, code=1):
+    print(f"{me}: {text}", file=sys.stderr)
+    sys.exit(code)
+
+
+def read(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def native(*argv):
+    r = subprocess.run([NATIVE, *argv], capture_output=True, text=True)
+    try:
+        out = json.loads(r.stdout)
+    except ValueError:
+        out = {"error": "runtime_error", "message": r.stderr}
+    if r.returncode != 0:
+        die(f"{out.get('error')}: {out.get('message')}")
+    return out
+
+
+def real(name):
+    """The Linux command of the same name, for uses that are the same on both systems."""
+    here = os.path.dirname(os.path.abspath(sys.argv[0]))
+    for d in ["/usr/bin", "/usr/sbin", "/bin", "/sbin"]:
+        if d != here and os.access(f"{d}/{name}", os.X_OK):
+            os.execv(f"{d}/{name}", [name, *args])
+    die("no such Linux command")
+
+
+def do_open():
+    if not args:
+        die("nothing to open")
+    if args[0] in ("-b", "-a"):
+        native("open-app", "--bundle-id" if args[0] == "-b" else "--name", args[1])
+    elif args[0].rstrip("/").endswith(".app"):
+        native("open-app", "--path", args[0], *(["--args", json.dumps(args[1:])] if args[1:] else []))
+    else:
+        die(f"only apps can be opened here, not {args[0]}")
+
+
+def do_osascript():
+    script = "\n".join(args[i + 1] for i, a in enumerate(args) if a == "-e" and i + 1 < len(args))
+    if m := re.search(r'quit app "([^"]+)"', script):
+        native("quit-app", "--name", m[1])
+    elif m := re.search(r'application "([^"]+)" is running', script):
+        print("true" if native("app-running", "--name", m[1])["pid"] else "false")
+    elif m := re.search(r"frontmost of \(first process whose unix id is (\d+)\)", script):
+        native("activate", "--pid", m[1])
+    elif "CoreServicesUIAgent" in script:
+        print("none")  # Gatekeeper's dialog: there is no Gatekeeper here.
+    else:
+        die("this script has no Linux version")
+
+
+def do_launchctl():
+    verb = args[0] if args else ""
+    env = json.loads(read(ENV_FILE) or "{}")
+    if verb == "getenv":
+        print(env.get(args[1], ""))
+    elif verb in ("setenv", "unsetenv"):
+        if verb == "setenv":
+            env[args[1]] = args[2]
+        else:
+            env.pop(args[1], None)
+        with open(ENV_FILE + ".new", "w") as f:
+            json.dump(env, f)
+        os.replace(ENV_FILE + ".new", ENV_FILE)
+    elif verb == "list":
+        print("PID\tStatus\tLabel")
+    elif verb == "bootout":
+        sys.exit(3)  # "no such process": the caller reads it as not loaded
+    else:
+        die(f"{verb} has no Linux version")
+
+
+def processes():
+    for d in glob.glob("/proc/[0-9]*"):
+        stat = read(f"{d}/stat")
+        if not stat:
+            continue
+        name, f = stat[stat.index("(") + 1:stat.rindex(")")], stat[stat.rindex(")") + 2:].split()
+        try:
+            uid = os.stat(d).st_uid
+        except OSError:
+            continue
+        yield {"pid": int(d[6:]), "ppid": int(f[1]), "uid": uid, "name": name, "ticks": int(f[11]) + int(f[12]), "dir": d}
+
+
+def ps_field(p, field):
+    """comm is the full path of the executable on a Mac, not a 15 letter name."""
+    if field == "comm":
+        try:
+            return os.readlink(p["dir"] + "/exe").removesuffix(" (deleted)")
+        except OSError:
+            return p["name"]
+    if field == "command":
+        return read(p["dir"] + "/cmdline").replace("\0", " ").strip() or f"[{p['name']}]"
+    if field == "cputime":
+        s = p["ticks"] / TICK
+        return f"{int(s // 60)}:{s % 60:05.2f}"
+    return str(p[field])
+
+
+def do_ps():
+    fields, pids, env, i = [], None, False, 0
+    while i < len(args):
+        a = args[i]
+        if a == "-p":
+            i += 1
+            pids = {int(x) for x in args[i].split(",")}
+        elif re.fullmatch(r"-[axw]*o", a):
+            i += 1
+            fields += args[i].split(",")
+        elif a == "-E":
+            env = True
+        elif not re.fullmatch(r"-[axw]+", a):
+            real("ps")
+        i += 1
+    names = [f.removesuffix("=") for f in fields]
+    if not names or any(n not in ("pid", "ppid", "uid", "comm", "command", "cputime") for n in names) or not all(f.endswith("=") for f in fields):
+        real("ps")
+    found = 0
+    for p in sorted(processes(), key=lambda p: p["pid"]):
+        if pids is None or p["pid"] in pids:
+            found += 1
+            line = " ".join(ps_field(p, n) for n in names)
+            print(line + (" " + read(p["dir"] + "/environ").replace("\0", " ") if env else ""))
+    sys.exit(0 if found else 1)
+
+
+def do_top():
+    """`top -l 2 -s N -stats pid,ppid,cpu,command`: CPU of every process over N seconds, 100 is one core."""
+    seconds = float(args[args.index("-s") + 1]) if "-s" in args else 1.0
+    before = {p["pid"]: p["ticks"] for p in processes()}
+    t = time.monotonic()
+    time.sleep(seconds)
+    after, dt = list(processes()), time.monotonic() - t
+    print("PID    PPID   %CPU COMMAND")
+    rows = [(100 * (p["ticks"] - before.get(p["pid"], 0)) / TICK / dt, p) for p in after]
+    for cpu, p in sorted(rows, key=lambda r: -r[0]):
+        print(f"{p['pid']} {p['ppid']} {cpu:.2f} {p['name']}")
+
+
+def do_nettop():
+    """Bytes each process moved over its open TCP connections, as `nettop -P -L 1 -x -J bytes_in,bytes_out` prints them."""
+    out = subprocess.run(["sudo", "-n", "ss", "-tinpHO"], capture_output=True, text=True)
+    if out.returncode != 0:
+        die(out.stderr.strip())
+    total = {}
+    for line in out.stdout.splitlines():
+        got = [int(m[1]) if (m := re.search(rf"\b{k}:(\d+)", line)) else 0 for k in ("bytes_received", "bytes_sent")]
+        if m := re.search(r'users:\(\("[^"]*",pid=(\d+)', line):
+            row = total.setdefault(int(m[1]), [0, 0])
+            row[0] += got[0]
+            row[1] += got[1]
+    print("time,bytes_in,bytes_out")
+    apps = {p["pid"]: p for p in processes()}
+    for pid, (received, sent) in total.items():
+        if pid in apps:
+            # The bundle's name for an app's processes, the executable's for the rest, as nettop prints them.
+            path = ps_field(apps[pid], "comm")
+            name = m[1] if (m := re.search(r"/([^/]+)\.app/Contents/", path)) else os.path.basename(path)
+            print(f"{name}.{pid},{received},{sent}")
+
+
+def do_sysctl():
+    if args == ["vm.swapusage"]:
+        kb = {k: int(v) for k, v in re.findall(r"(Swap\w+):\s+(\d+)", read("/proc/meminfo"))}
+        total, free = kb["SwapTotal"] / 1024, kb["SwapFree"] / 1024
+        print(f"vm.swapusage: total = {total:.2f}M  used = {total - free:.2f}M  free = {free:.2f}M")
+    elif args[:1] == ["-n"] and all(a.startswith(("hw.", "machdep.")) for a in args[1:]):
+        cpu = m[1] if (m := re.search(r"model name\s*:\s*(.+)", read("/proc/cpuinfo"))) else "unknown"
+        values = {
+            "hw.model": os.environ.get("ADEMARK_HW_MODEL") or read("/sys/class/dmi/id/product_name").strip() or "Linux",
+            "hw.memsize": str(int(re.search(r"MemTotal:\s+(\d+)", read("/proc/meminfo"))[1]) * 1024),
+            "machdep.cpu.brand_string": cpu,
+            "hw.ncpu": str(os.cpu_count()),
+        }
+        for a in args[1:]:
+            print(values.get(a) or die(f"unknown value {a}"))
+    else:
+        real("sysctl")
+
+
+def do_system_profiler():
+    if args[:1] != ["SPDisplaysDataType"]:
+        die("only SPDisplaysDataType has a Linux version")
+    info = subprocess.run(["xdpyinfo"], capture_output=True, text=True).stdout
+    m = re.search(r"dimensions:\s+(\d+)x(\d+) pixels", info) or die("no X display")
+    print(json.dumps({"SPDisplaysDataType": [{"spdisplays_ndrvs": [{
+        "spdisplays_main": "spdisplays_yes", "_spdisplays_resolution": f"{m[1]} x {m[2]} @ 60.00Hz",
+        "_spdisplays_pixels": f"{m[1]} x {m[2]}"}]}]}))
+
+
+def do_plutil():
+    if args[:4] != ["-convert", "json", "-o", "-"]:
+        die("only `-convert json -o - <file>` has a Linux version")
+    with open(args[4], "rb") as f:
+        print(json.dumps(plistlib.load(f)))
+
+
+def do_ditto():
+    # Same names, links and modes. The setuid bit of Electron's sandbox helper is lost without root, so it is put back.
+    shutil.copytree(args[0], args[1], symlinks=True, dirs_exist_ok=True)
+    for box in glob.glob(f"{glob.escape(args[1])}/Contents/MacOS/chrome-sandbox"):
+        subprocess.run(["sudo", "-n", "chown", "root:root", box], check=True)
+        subprocess.run(["sudo", "-n", "chmod", "4755", box], check=True)
+
+
+simple = {
+    "sw_vers": lambda: print(f"{m[1] if (m := re.search(r'PRETTY_NAME=.(.+).$', read('/etc/os-release'), re.M)) else 'Linux'}, kernel {os.uname().release}"),
+    "pmset": lambda: print("Note: No thermal warning level has been recorded") if args == ["-g", "therm"] else die("only `-g therm` has a Linux version"),
+    "pbcopy": lambda: sys.exit(subprocess.run(["xclip", "-selection", "clipboard", "-in"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode),
+    "pbpaste": lambda: sys.exit(subprocess.run(["xclip", "-selection", "clipboard", "-out"]).returncode),
+    "xattr": lambda: None,  # the quarantine flag: nothing reads it here
+    "caffeinate": lambda: None,  # the box does not sleep
+}
+handler = simple.get(me) or globals().get(f"do_{me}") or die("this macOS command has no Linux version", 127)
+handler()

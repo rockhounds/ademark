@@ -1,0 +1,17 @@
+[package]
+name = "ademark-native"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+libc = "0.2"
+libloading = "0.8"
+png = "0.17"
+serde_json = { version = "1", features = ["preserve_order"] }
+x11rb = { version = "0.13", features = ["shm", "xtest", "damage"] }
+
+[profile.release]
+opt-level = 3
+debug = false
+strip = true

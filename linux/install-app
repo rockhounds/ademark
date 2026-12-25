@@ -1,0 +1,26 @@
+#!/usr/bin/python3 -I
+"""install-app <file.AppImage> <App Name> <bundle id> [version]: unpacks a Linux build to /Applications/<App Name>.app,
+laid out like a Mac bundle, so the harness finds its version, executable and processes the way it does on a Mac. Run as
+root: Electron's sandbox helper must belong to root."""
+import os, plistlib, re, shutil, subprocess, sys, tempfile
+image, name, bundle = os.path.abspath(sys.argv[1]), sys.argv[2], sys.argv[3]
+os.makedirs("/Applications", exist_ok=True)
+with tempfile.TemporaryDirectory(dir="/Applications") as tmp:
+    os.chmod(image, 0o755)
+    subprocess.run([image, "--appimage-extract"], cwd=tmp, check=True, stdout=subprocess.DEVNULL)
+    root = f"{tmp}/squashfs-root"
+    desktop = "".join(open(f"{root}/{f}").read() for f in os.listdir(root) if f.endswith(".desktop"))
+    version = sys.argv[4] if len(sys.argv) > 4 else re.search(r"^X-AppImage-Version=(.+)$", desktop, re.M)[1].strip()
+    exe = re.search(r'^BIN="\$APPDIR/([^"]+)"', open(f"{root}/AppRun").read(), re.M)[1]
+    app = f"/Applications/{name}.app"
+    shutil.rmtree(app, ignore_errors=True)
+    os.makedirs(f"{app}/Contents")
+    os.rename(root, f"{app}/Contents/MacOS")
+    with open(f"{app}/Contents/Info.plist", "wb") as f:
+        plistlib.dump({"CFBundleExecutable": exe, "CFBundleIdentifier": bundle, "CFBundleShortVersionString": version}, f)
+    subprocess.run(["chmod", "-R", "a+rX", app], check=True)
+    box = f"{app}/Contents/MacOS/chrome-sandbox"
+    if os.path.exists(box):
+        os.chown(box, 0, 0)
+        os.chmod(box, 0o4755)
+    print(f"{app}: version {version}, executable {exe}")

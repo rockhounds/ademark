@@ -10,14 +10,15 @@ import { profileAdapter } from "../adapters/profile.ts";
 import { benchRoot } from "../core/paths.ts";
 
 const EXPECTED = [
-  "bare-cli", "t3code", "bb", "paseo", "synara", "traycer", "cloudroom", "superset", "orca", "emdash",
+  "bare-cli", "aoki",
+  "t3code", "bb", "paseo", "synara", "traycer", "cloudroom", "superset", "orca", "emdash",
   "zeron", "diri", "monocode", "super-engineering", "conductor", "capy", "claude-desktop", "codex-app",
 ];
 
 describe("registry", () => {
-  test("lists all 18 adapter IDs from ADES.md", () => {
+  test("lists the 18 adapter IDs from ADES.md and Aoki", () => {
     expect([...ADAPTER_IDS].sort()).toEqual([...EXPECTED].sort());
-    expect(listAdapters().length).toBe(18);
+    expect(listAdapters().length).toBe(19);
   });
 
   test("every adapter's id matches its registry key", () => {
@@ -27,6 +28,7 @@ describe("registry", () => {
   test("families match ADES.md", () => {
     const families: Record<string, string> = {
       "bare-cli": "control",
+      aoki: "EL-SDK",
       t3code: "EL-SDK",
       bb: "EL-SDK",
       paseo: "EL-SDK",

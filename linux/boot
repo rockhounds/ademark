@@ -1,0 +1,14 @@
+#!/bin/bash
+# boot: what a box needs after every start, as root. /tmp becomes a link to /private/tmp, as on a Mac: the harness checks
+# that its throwaway copies resolve there.
+set -euo pipefail
+user=${ADEMARK_RUN_USER:-ademark}
+if [ ! -L /tmp ]; then
+  mkdir -p /private/tmp; chmod 1777 /private /private/tmp
+  umount /tmp 2>/dev/null || true
+  cp -a /tmp/. /private/tmp/ 2>/dev/null || true
+  rm -rf /tmp; ln -s /private/tmp /tmp
+fi
+install -d -m 700 -o "$user" -g "$user" "/run/user/$(id -u "$user")"
+mkdir -p /tmp/.X11-unix; chmod 1777 /tmp/.X11-unix
+sysctl -q kernel.apparmor_restrict_unprivileged_userns=0 2>/dev/null || true

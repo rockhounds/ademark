@@ -1,0 +1,18 @@
+#!/bin/bash
+# session <command...>: runs a command as the ademark user inside a desktop of its own: a 1920x1200 screen, a window
+# manager without title bars, and the stand-in macOS commands first on PATH. The desktop ends with the command.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+[ "$(id -un)" = "${ADEMARK_RUN_USER:-ademark}" ] || { echo "session: run this as the ademark user on a box of its own" >&2; exit 1; }
+export DISPLAY=${ADEMARK_DISPLAY:-:0} LANG=C.UTF-8 XDG_RUNTIME_DIR=/run/user/$(id -u)
+export ADEMARK_LOGIN_PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin
+export ADEMARK_NATIVE=${ADEMARK_NATIVE:-/usr/local/bin/ademark-native}
+# The screen server's name on a Mac. A5 looks for it to read the memory an app's windows take there.
+WindowServer "$DISPLAY" -screen 0 1920x1200x24 -nolisten tcp -noreset >/tmp/ademark-xvfb.log 2>&1 & x=$!
+trap 'kill $wm $x 2>/dev/null || true' EXIT
+wm=
+for _ in $(seq 100); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.05; done
+openbox --config-file "$here/openbox.xml" >/tmp/ademark-openbox.log 2>&1 & wm=$!
+eval "$(dbus-launch --sh-syntax)"
+export PATH=$here/bin:$ADEMARK_LOGIN_PATH:/usr/sbin:/sbin
+"$@"

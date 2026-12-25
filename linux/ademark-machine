@@ -1,0 +1,39 @@
+#!/bin/bash
+# The root helper of a Linux box: the same subcommands as bench/ops/ademark-machine on a Mac. Installed by setup.sh to
+# /usr/local/libexec/ademark-machine; the ademark user may run it with sudo.
+set -euo pipefail
+[ "$EUID" -eq 0 ] || { echo "ademark-machine: must run as root" >&2; exit 1; }
+chain=ADEMARK
+clear_block() {
+  for t in iptables ip6tables; do
+    $t -D OUTPUT -j $chain 2>/dev/null || true
+    $t -F $chain 2>/dev/null || true
+    $t -X $chain 2>/dev/null || true
+  done
+}
+cmd=${1:-}; shift || true
+case $cmd in
+  purge) sync; echo 3 > /proc/sys/vm/drop_caches ;;
+  footprint)
+    # The same memory as the sampler reads (linux/native/src/procs.rs usage()).
+    total=0
+    for pid in "$@"; do
+      [[ $pid =~ ^[0-9]+$ ]] || { echo "ademark-machine: bad pid" >&2; exit 2; }
+      kb=$(awk '/^(Pss_Anon|Pss_Shmem|SwapPss):/ {s+=$2} END {print s+0}' "/proc/$pid/smaps_rollup")
+      total=$((total + kb * 1024))
+    done
+    echo "{\"total footprint\": $total}" ;;
+  pf-block)
+    [ $# -ge 1 ] && [ $# -le 32 ] || { echo "ademark-machine: pf-block takes 1 to 32 addresses" >&2; exit 2; }
+    clear_block
+    iptables -N $chain; ip6tables -N $chain
+    for a in "$@"; do
+      if [[ $a =~ ^[0-9.]+$ ]]; then iptables -A $chain -d "$a" -j DROP
+      elif [[ $a =~ ^[0-9a-fA-F:]+$ ]]; then ip6tables -A $chain -d "$a" -j DROP
+      else echo "ademark-machine: bad address $a" >&2; clear_block; exit 2; fi
+    done
+    iptables -I OUTPUT -j $chain; ip6tables -I OUTPUT -j $chain
+    echo "ademark-machine: blocked $# address(es)" ;;
+  pf-clear) clear_block; echo "ademark-machine: cleared" ;;
+  *) echo "ademark-machine: ${cmd:-nothing} has no Linux version" >&2; exit 2 ;;
+esac

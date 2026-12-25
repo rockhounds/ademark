@@ -33,6 +33,9 @@ BODY_SEQUENCE = 0
 
 
 def _now_ns() -> int:
+    if sys.platform == "linux":
+        # The clock of the Linux helper and of bench/core/clock.ts there.
+        return time.clock_gettime_ns(time.CLOCK_MONOTONIC)
     try:
         return time.clock_gettime_ns(time.CLOCK_UPTIME_RAW)
     except (AttributeError, ValueError):
