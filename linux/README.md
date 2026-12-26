@@ -61,7 +61,9 @@ Compare Linux results only with Linux results from the same machine.
 Run `bun test` on the box, inside `session`. On 2026-12-25, 18 tests failed there:
 
 - 9 for `arena-project.mjs`, which only the bb, Capy and Cloudroom profiles use.
-- 2 that read Cloudroom screenshots.
-- 3 that expect the Mac: the reference machine's id, the Mac helper's self-test and the date format of its git.
-- 4 for the overnight repair and clean-up of `night`. The box's first process does not collect ended processes, which is
-  the likely cause.
+- 4 that read Cloudroom screenshots.
+- 2 that expect the Mac: the reference machine's id and the date format of its git.
+- 3 that check that a stopped agent's helpers are gone (`runAgent`, `supervised`). The first process of a rented box may
+  not collect ended processes, so they stay in the process list. The tests pass when a parent that collects them runs the
+  suite, such as `tini -s`. Do not start the harness that way: it finds an app by its parent, process 1. The `ps`
+  stand-in leaves ended processes out, so they do not stop the next run.

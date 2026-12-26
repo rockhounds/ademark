@@ -96,6 +96,9 @@ def processes():
         if not stat:
             continue
         name, f = stat[stat.index("(") + 1:stat.rindex(")")], stat[stat.rindex(")") + 2:].split()
+        # An ended process nobody has collected yet. launchd clears these at once; the first process of a rented box may not.
+        if f[0] == "Z":
+            continue
         try:
             uid = os.stat(d).st_uid
         except OSError:
